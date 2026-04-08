@@ -1,0 +1,31 @@
+{
+  "appId": "com.shubhamkhidwalia.openwave",
+  "appName": "OpenWave",
+  "webDir": "www",
+  "server": {
+    "url": "https://openwave-messenger-production.up.railway.app",
+    "cleartext": false,
+    "allowNavigation": ["openwave-messenger-production.up.railway.app"]
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 2000,
+      "backgroundColor": "#141414",
+      "androidSplashResourceName": "splash",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#141414"
+    },
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  },
+  "android": {
+    "backgroundColor": "#141414",
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}

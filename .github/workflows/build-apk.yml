@@ -1,0 +1,144 @@
+name: Build OpenWave APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Set up Node.js 20
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+
+    - name: Set up Java 17
+      uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+
+    - name: Set up Android SDK
+      uses: android-actions/setup-android@v3
+
+    - name: Install dependencies
+      run: npm install
+
+    - name: Create www stub (app loads from Railway)
+      run: |
+        mkdir -p www
+        cat > www/index.html << 'HTML'
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1.0">
+          <title>OpenWave</title>
+          <style>
+            body { background: #141414; color: #fff; display: flex;
+              align-items: center; justify-content: center;
+              height: 100vh; margin: 0; font-family: sans-serif; }
+            p { color: #808080; font-size: 14px; }
+          </style>
+        </head>
+        <body><p>Loading OpenWave…</p></body>
+        </html>
+        HTML
+
+    - name: Add Android platform
+      run: npx cap add android
+
+    - name: Sync Capacitor
+      run: npx cap sync android
+
+    - name: Update Android app name and colors
+      run: |
+        # App name
+        sed -i 's/My App/OpenWave/g' android/app/src/main/res/values/strings.xml || true
+        
+        # Status bar color (Netflix black)
+        cat > android/app/src/main/res/values/colors.xml << 'XML'
+        <?xml version="1.0" encoding="utf-8"?>
+        <resources>
+          <color name="colorPrimary">#E50914</color>
+          <color name="colorPrimaryDark">#141414</color>
+          <color name="colorAccent">#1D9BF0</color>
+          <color name="ic_launcher_background">#141414</color>
+        </resources>
+        XML
+
+    - name: Set Android permissions in Manifest
+      run: |
+        MANIFEST=android/app/src/main/AndroidManifest.xml
+        # Add internet, notifications, microphone permissions if not present
+        if ! grep -q "RECORD_AUDIO" "$MANIFEST"; then
+          sed -i '/<uses-permission android:name="android.permission.INTERNET"/a \    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.VIBRATE" />' "$MANIFEST"
+        fi
+
+    - name: Make Gradle executable
+      run: chmod +x android/gradlew
+
+    - name: Build debug APK
+      run: |
+        cd android
+        ./gradlew assembleDebug --no-daemon --stacktrace
+
+    - name: Upload APK artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: openwave-debug-apk
+        path: android/app/build/outputs/apk/debug/app-debug.apk
+        retention-days: 30
+
+    - name: Get APK info
+      run: |
+        APK=android/app/build/outputs/apk/debug/app-debug.apk
+        SIZE=$(du -sh "$APK" | cut -f1)
+        echo "✅ OpenWave APK built successfully!"
+        echo "📦 Size: $SIZE"
+        echo "📁 Download from the Actions tab → Artifacts section"
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    
+    steps:
+    - name: Download APK
+      uses: actions/download-artifact@v4
+      with:
+        name: openwave-debug-apk
+
+    - name: Create Release
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: apk-${{ github.run_number }}
+        name: "OpenWave APK — Build ${{ github.run_number }}"
+        body: |
+          ## 🌊 OpenWave Android APK
+          
+          **Build:** ${{ github.run_number }}
+          **Type:** Debug (sideloadable — no Play Store needed)
+          
+          ### Install on Android
+          1. Download `app-debug.apk` below
+          2. On your phone: Settings → Security → **Allow unknown sources**
+          3. Open the downloaded APK file
+          4. Tap **Install**
+          5. Open OpenWave — it connects to the live server automatically
+          
+          ### ⚠️ Note
+          This is a debug APK. For production, sign with a release keystore.
+          The app loads from `openwave-messenger-production.up.railway.app`
+        files: app-debug.apk
+        draft: false
+        prerelease: false
