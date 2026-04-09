@@ -10,119 +10,79 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - name: Checkout
-      uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    - name: Set up Java 17
-      uses: actions/setup-java@v4
-      with:
-        java-version: '17'
-        distribution: 'temurin'
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
 
-    - name: Set up Node.js 20
-      uses: actions/setup-node@v4
-      with:
-        node-version: '20'
-        # No cache: true here — lock file may not exist
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
 
-    - name: Install dependencies
-      run: npm install
+      - name: Install npm dependencies
+        run: npm install
 
-    - name: Generate package-lock.json if missing
-      run: |
-        if [ ! -f package-lock.json ]; then
-          npm install --package-lock-only
-        fi
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
-    - name: Set up Android SDK
-      uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses || true
 
-    - name: Accept Android SDK licenses
-      run: yes | sdkmanager --licenses || true
+      - name: Install Android platform and build tools
+        run: sdkmanager "build-tools;34.0.0" "platforms;android-34" "platform-tools"
 
-    - name: Install Android build tools
-      run: sdkmanager "build-tools;34.0.0" "platforms;android-34" "platform-tools"
+      - name: Add Capacitor Android platform
+        run: npx cap add android
 
-    - name: Create www directory (app loads live from Railway)
-      run: |
-        mkdir -p www
-        cat > www/index.html << 'HTML'
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1.0">
-  <title>OpenWave</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      background: #141414; color: #fff;
-      display: flex; flex-direction: column;
-      align-items: center; justify-content: center;
-      height: 100vh; font-family: -apple-system, sans-serif; gap: 16px;
-    }
-    .logo { font-size: 56px; }
-    .name { font-size: 24px; font-weight: 900; color: #fff; }
-    .name em { color: #E50914; font-style: normal; }
-    p { color: #808080; font-size: 14px; }
-  </style>
-</head>
-<body>
-  <div class="logo">🌊</div>
-  <div class="name">Open<em>Wave</em></div>
-  <p>Connecting…</p>
-</body>
-</html>
-HTML
+      - name: Sync Capacitor
+        run: npx cap sync android
 
-    - name: Add Android platform
-      run: npx cap add android
+      - name: Copy Android resource files
+        run: |
+          cp android-res/values/colors.xml android/app/src/main/res/values/colors.xml
+          cp android-res/values/strings.xml android/app/src/main/res/values/strings.xml
 
-    - name: Sync Capacitor
-      run: npx cap sync android
+      - name: Add Android permissions
+        run: |
+          python3 - << 'PYEOF'
+          import re
+          path = 'android/app/src/main/AndroidManifest.xml'
+          with open(path) as f:
+              content = f.read()
+          perms = '''    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+          '''
+          if 'RECORD_AUDIO' not in content:
+              content = content.replace('<application', perms + '    <application', 1)
+              with open(path, 'w') as f:
+                  f.write(content)
+          print('Permissions added')
+          PYEOF
 
-    - name: Set app name and colors
-      run: |
-        # App name
-        sed -i 's/<string name="app_name">.*<\/string>/<string name="app_name">OpenWave<\/string>/g' \
-          android/app/src/main/res/values/strings.xml 2>/dev/null || true
+      - name: Make Gradle executable
+        run: chmod +x android/gradlew
 
-        # Colors — Netflix black + red
-        cat > android/app/src/main/res/values/colors.xml << 'XML'
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="colorPrimary">#E50914</color>
-    <color name="colorPrimaryDark">#141414</color>
-    <color name="colorAccent">#1D9BF0</color>
-    <color name="ic_launcher_background">#141414</color>
-</resources>
-XML
+      - name: Build debug APK
+        run: cd android && ./gradlew assembleDebug --no-daemon
 
-    - name: Add permissions to AndroidManifest
-      run: |
-        MANIFEST=android/app/src/main/AndroidManifest.xml
-        # Insert permissions before <application tag
-        sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application|' "$MANIFEST"
+      - name: Collect APK
+        run: |
+          mkdir -p output
+          cp android/app/build/outputs/apk/debug/app-debug.apk output/OpenWave.apk
+          ls -lh output/OpenWave.apk
 
-    - name: Make gradlew executable
-      run: chmod +x android/gradlew
-
-    - name: Build debug APK
-      run: cd android && ./gradlew assembleDebug --no-daemon
-
-    - name: Rename APK
-      run: |
-        mkdir -p output
-        cp android/app/build/outputs/apk/debug/app-debug.apk output/OpenWave.apk
-        SIZE=$(du -sh output/OpenWave.apk | cut -f1)
-        echo "✅ APK built — Size: $SIZE"
-
-    - name: Upload APK as artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: OpenWave-APK
-        path: output/OpenWave.apk
-        retention-days: 30
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenWave-APK
+          path: output/OpenWave.apk
+          retention-days: 30
 
   release:
     needs: build
@@ -132,26 +92,26 @@ XML
       contents: write
 
     steps:
-    - name: Download APK
-      uses: actions/download-artifact@v4
-      with:
-        name: OpenWave-APK
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: OpenWave-APK
 
-    - name: Create GitHub Release
-      uses: softprops/action-gh-release@v2
-      with:
-        tag_name: build-${{ github.run_number }}
-        name: "🌊 OpenWave APK — Build #${{ github.run_number }}"
-        body: |
-          ## OpenWave Android APK
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: "OpenWave APK — Build ${{ github.run_number }}"
+          body: |
+            ## OpenWave Android APK — Build ${{ github.run_number }}
 
-          **How to install:**
-          1. Download `OpenWave.apk` below
-          2. On your phone: **Settings → Security → Unknown sources** → enable
-          3. Open the downloaded file → tap **Install**
-          4. Done — the app connects to your live server automatically
+            **Install on Android:**
+            1. Download `OpenWave.apk` below
+            2. Settings → Security → **Allow unknown sources**
+            3. Open the APK → tap **Install**
+            4. App connects to your live server automatically
 
-          > This is a debug build. Connects to: `openwave-messenger-production.up.railway.app`
-        files: OpenWave.apk
-        draft: false
-        prerelease: false
+            Server: `openwave-messenger-production.up.railway.app`
+          files: OpenWave.apk
+          draft: false
+          prerelease: false
